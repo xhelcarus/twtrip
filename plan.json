@@ -1,0 +1,15 @@
+{
+  "people": ["Kiva", "Hin", "John"],
+  "rows": [
+    {
+      "id": "r1",
+      "date": "2027-01-02",
+      "time": "09:00",
+      "cells": {
+        "Anson": [{ "id": "i1", "text": "酒店食早餐" }],
+        "Cherry": [{ "id": "i2", "text": "買咖啡" }],
+        "Lucas": [{ "id": "i3", "text": "執背囊退房" }]
+      }
+    }
+  ]
+}
