@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>旅行行程表</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --border: #d1d5db;
+      --accent: #2563eb;
+      --ok: #16a34a;
+      --accent-soft: #eff6ff;
+      --danger: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+    }
+    .container { max-width: 1200px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; gap: 12px;
+      justify-content: space-between; align-items: center;
+      margin-bottom: 16px;
+    }
+    h1 { margin: 0; font-size: 1.4rem; }
+    .badge {
+      font-size: 0.8rem; padding: 4px 10px; border-radius: 999px;
+      background: #e5e7eb; color: #374151; margin-left: 8px;
+    }
+    .badge.edit { background: #dcfce7; color: #166534; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 0.9rem;
+    }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.success { background: var(--ok); color: #fff; border-color: var(--ok); }
+    button.danger { color: var(--danger); border-color: #fca5a5; }
+    .edit-panel {
+      display: none; background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px; margin-bottom: 14px;
+      gap: 8px; flex-wrap: wrap; align-items: center;
+    }
+    body.is-editing .edit-panel { display: flex; }
+    #doneBtn { display: none; }
+    body.is-editing #doneBtn { display: inline-block; }
+    input, select {
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 7px 10px; font-size: 0.9rem; background: #fff;
+    }
+    .table-wrap {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; overflow-x: auto;
+    }
+    table { width: 100%; border-collapse: collapse; min-width: 720px; }
+    th, td { border: 1px solid var(--border); padding: 10px; vertical-align: top; text-align: left; }
+    th { background: #f3f4f6; position: sticky; top: 0; z-index: 1; }
+    .col-date { width: 130px; white-space: nowrap; }
+    .col-time { width: 100px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .item {
+      background: var(--accent-soft); border: 1px solid #bfdbfe; border-radius: 8px;
+      padding: 8px 10px; margin-bottom: 8px; font-size: 0.92rem; line-height: 1.35;
+    }
+    .item:last-child { margin-bottom: 0; }
+    body.is-editing .item { cursor: grab; background: #fffbeb; border-color: #fcd34d; }
+    body.is-editing .item:active { cursor: grabbing; }
+    .item.drag-over { outline: 2px dashed var(--accent); }
+    .cell-dropzone.drag-over { background: #dbeafe; }
+    .item-actions { display: none; margin-top: 6px; gap: 6px; }
+    body.is-editing .item-actions { display: flex; }
+    .item-actions button { padding: 2px 7px; font-size: 0.78rem; }
+    .status { color: var(--muted); font-size: 0.85rem; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>旅行行程表 <span id="modeBadge" class="badge">唯讀模式</span></h1>
+      </div>
+      <div class="toolbar">
+        <button id="toggleEditBtn" class="primary">進入編輯模式</button>
+        <button id="doneBtn" class="success">完成並更新 JSON</button>
+        <button id="exportBtn">下載 JSON</button>
+        <button id="importBtn" style="display:none;">匯入 JSON</button>
+        <input type="file" id="importFile" accept=".json" style="display:none;" />
+      </div>
+    </header>
+
+    <div class="edit-panel">
+      <input type="date" id="newDate" />
+      <input type="time" id="newTime" step="60" value="09:00" />
+      <select id="newPerson"></select>
+      <input type="text" id="newTitle" placeholder="行程內容（例如：食早餐 / 搭車）" style="min-width: 220px;" />
+      <button id="addItemBtn" class="primary">新增行程</button>
+      <input type="text" id="newPersonName" placeholder="加新成員直欄" />
+      <button id="addPersonBtn">加人名</button>
+      <button id="tokenBtn">設定 GitHub Token</button>
+      <button id="resetBtn" class="danger">重設預設資料</button>
+    </div>
+
+    <div class="table-wrap">
+      <table id="planTable">
+        <thead><tr id="tableHead"></tr></thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+
+    <p id="statusText" class="status">正在載入 plan.json...</p>
+  </div>
+
+  <script>
+    // =========================================================
+    // 【1】改編輯密碼（預設係 1234）
+    const EDIT_PASSWORD_PLAIN = "0219";
+
+    // 【2】改你嘅 GitHub Repo 資料
+    const GITHUB_CONFIG = {
+      owner: "xhelcarus", // ← 改做你嘅 GitHub 帳號名
+      repo: "twtrip",               // ← 改做你個 Repo 名
+      branch: "main",                  // ← 分支名（通常係 main）
+      path: "plan.json"                // ← Repo 入面嘅 JSON 檔名
+    };
+
+    // 【3】後備預設資料（可選；正常會先讀上面嘅 plan.json）
+    const DEFAULT_DATA = {
+      people: ["Kiva", "Hin", "John"],
+      rows: []
+    };
+    // =========================================================
+
+    const STORAGE_KEY = "trip_plan_v1";
+    const TOKEN_KEY = "trip_plan_gh_token";
+
+    let state = structuredClone(DEFAULT_DATA);
+    let isEditing = false;
+    let dragInfo = null;
+
+    function setStatus(msg) {
+      document.getElementById("statusText").textContent = msg;
+    }
+
+    function utf8ToBase64(str) {
+      const bytes = new TextEncoder().encode(str);
+      let bin = "";
+      bytes.forEach(b => { bin += String.fromCharCode(b); });
+      return btoa(bin);
+    }
+
+    async function loadInitialPlan() {
+      try {
+        const res = await fetch(`./${GITHUB_CONFIG.path}?t=${Date.now()}`);
+        if (res.ok) {
+          state = await res.json();
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          setStatus(`已從 ${GITHUB_CONFIG.path} 載入最新行程（24小時制）。`);
+          render();
+          return;
+        }
+      } catch {}
+
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) state = JSON.parse(raw);
+      } catch {}
+      setStatus("未能讀取遠端 plan.json，已載入本機快取。");
+      render();
+    }
+
+    function saveLocal() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function setEditMode(enable) {
+      isEditing = enable;
+      document.body.classList.toggle("is-editing", enable);
+      const badge = document.getElementById("modeBadge");
+      badge.textContent = enable ? "編輯模式" : "唯讀模式";
+      badge.classList.toggle("edit", enable);
+      document.getElementById("toggleEditBtn").textContent = enable ? "取消編輯" : "進入編輯模式";
+      document.getElementById("importBtn").style.display = enable ? "inline-block" : "none";
+      render();
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    function renderPersonSelect() {
+      const sel = document.getElementById("newPerson");
+      sel.innerHTML = state.people.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("");
+    }
+
+    function render() {
+      renderPersonSelect();
+      const head = document.getElementById("tableHead");
+      head.innerHTML = `
+        <th class="col-date">日期</th>
+        <th class="col-time">時間 (24h)</th>
+        ${state.people.map(p => `<th>${escapeHtml(p)}</th>`).join("")}
+      `;
+
+      const body = document.getElementById("tableBody");
+      body.innerHTML = "";
+
+      state.rows.forEach(row => {
+        const tr = document.createElement("tr");
+
+        const tdDate = document.createElement("td");
+        tdDate.className = "col-date";
+        tdDate.textContent = row.date;
+        tr.appendChild(tdDate);
+
+        const tdTime = document.createElement("td");
+        tdTime.className = "col-time";
+        tdTime.textContent = row.time;
+        tr.appendChild(tdTime);
+
+        state.people.forEach(person => {
+          const td = document.createElement("td");
+          td.className = "cell-dropzone";
+
+          const items = row.cells[person] || [];
+          items.forEach(item => {
+            const div = document.createElement("div");
+            div.className = "item";
+            div.draggable = isEditing;
+
+            div.innerHTML = `
+              <div>${escapeHtml(item.text)}</div>
+              <div class="item-actions">
+                <button type="button" data-action="edit">改字</button>
+                <button type="button" class="danger" data-action="del">刪除</button>
+              </div>
+            `;
+
+            div.querySelector('[data-action="edit"]').addEventListener("click", () => {
+              if (!isEditing) return;
+              const next = prompt("修改行程內容：", item.text);
+              if (next && next.trim()) {
+                item.text = next.trim();
+                saveLocal();
+                render();
+              }
+            });
+
+            div.querySelector('[data-action="del"]').addEventListener("click", () => {
+              if (!isEditing) return;
+              row.cells[person] = row.cells[person].filter(x => x.id !== item.id);
+              saveLocal();
+              render();
+            });
+
+            if (isEditing) {
+              div.addEventListener("dragstart", (e) => {
+                dragInfo = { rowId: row.id, person, itemId: item.id };
+                e.dataTransfer.effectAllowed = "move";
+              });
+              div.addEventListener("dragover", (e) => { e.preventDefault(); div.classList.add("drag-over"); });
+              div.addEventListener("dragleave", () => div.classList.remove("drag-over"));
+              div.addEventListener("drop", (e) => {
+                e.preventDefault(); e.stopPropagation();
+                div.classList.remove("drag-over"); td.classList.remove("drag-over");
+                moveDraggedItem(row.id, person, item.id);
+              });
+            }
+            td.appendChild(div);
+          });
+
+          if (isEditing) {
+            td.addEventListener("dragover", (e) => { e.preventDefault(); td.classList.add("drag-over"); });
+            td.addEventListener("dragleave", (e) => { if (!td.contains(e.relatedTarget)) td.classList.remove("drag-over"); });
+            td.addEventListener("drop", (e) => {
+              e.preventDefault(); td.classList.remove("drag-over");
+              moveDraggedItem(row.id, person, null);
+            });
+          }
+
+          tr.appendChild(td);
+        });
+
+        body.appendChild(tr);
+      });
+    }
+
+    function moveDraggedItem(targetRowId, targetPerson, targetItemId) {
+      if (!dragInfo) return;
+      const srcRow = state.rows.find(r => r.id === dragInfo.rowId);
+      const dstRow = state.rows.find(r => r.id === targetRowId);
+      if (!srcRow || !dstRow) return;
+
+      const srcList = srcRow.cells[dragInfo.person] || [];
+      const idx = srcList.findIndex(x => x.id === dragInfo.itemId);
+      if (idx === -1) return;
+
+      const [moved] = srcList.splice(idx, 1);
+      if (!dstRow.cells[targetPerson]) dstRow.cells[targetPerson] = [];
+      const dstList = dstRow.cells[targetPerson];
+
+      if (targetItemId) {
+        const tIdx = dstList.findIndex(x => x.id === targetItemId);
+        if (tIdx >= 0) dstList.splice(tIdx, 0, moved);
+        else dstList.push(moved);
+      } else {
+        dstList.push(moved);
+      }
+
+      dragInfo = null;
+      saveLocal();
+      render();
+    }
+
+    async function pushJsonToGitHub() {
+      let token = localStorage.getItem(TOKEN_KEY);
+      if (!token) {
+        token = prompt("請輸入 GitHub Fine-grained Token（需有此 Repo Contents Read/Write 權限）：");
+        if (!token) return false;
+        localStorage.setItem(TOKEN_KEY, token.trim());
+      }
+
+      const { owner, repo, branch, path } = GITHUB_CONFIG;
+      const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${path}`;
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json"
+      };
+
+      setStatus("正在取得最新檔案 SHA 並更新 plan.json...");
+
+      let sha = undefined;
+      const getRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, { headers });
+      if (getRes.ok) {
+        const meta = await getRes.json();
+        sha = meta.sha;
+      }
+
+      const contentJson = JSON.stringify(state, null, 2) + "\n";
+      const putRes = await fetch(apiUrl, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          message: `Update trip plan (${new Date().toISOString()})`,
+          content: utf8ToBase64(contentJson),
+          branch,
+          ...(sha ? { sha } : {})
+        })
+      });
+
+      if (!putRes.ok) {
+        const errText = await putRes.text();
+        throw new Error(`GitHub API 錯誤 (${putRes.status}): ${errText}`);
+      }
+
+      setStatus(`已自動更新 GitHub 上嘅 ${path}！GitHub Pages 稍後會同步。`);
+      return true;
+    }
+
+    document.getElementById("toggleEditBtn").addEventListener("click", () => {
+      if (isEditing) {
+        setEditMode(false);
+        return;
+      }
+      const pw = prompt("請輸入編輯密碼：");
+      if (pw === EDIT_PASSWORD_PLAIN) setEditMode(true);
+      else if (pw !== null) alert("密碼錯誤");
+    });
+
+    document.getElementById("doneBtn").addEventListener("click", async () => {
+      saveLocal();
+      try {
+        const ok = await pushJsonToGitHub();
+        if (ok) {
+          setEditMode(false);
+          alert("完成！已自動更新 GitHub 嘅 plan.json。");
+        }
+      } catch (err) {
+        setStatus(err.message);
+        alert("自動更新失敗，已保留本機修改；你可以先按「下載 JSON」手動上載。\n\n" + err.message);
+      }
+    });
+
+    document.getElementById("tokenBtn").addEventListener("click", () => {
+      const current = localStorage.getItem(TOKEN_KEY) || "";
+      const next = prompt("更新 GitHub Token（留空則清除）：", current);
+      if (next === null) return;
+      if (next.trim()) localStorage.setItem(TOKEN_KEY, next.trim());
+      else localStorage.removeItem(TOKEN_KEY);
+      alert("已更新 Token 設定");
+    });
+
+    document.getElementById("addItemBtn").addEventListener("click", () => {
+      if (!isEditing) return;
+      const date = document.getElementById("newDate").value;
+      const time = document.getElementById("newTime").value;
+      const person = document.getElementById("newPerson").value;
+      const text = document.getElementById("newTitle").value.trim();
+      if (!date || !time || !person || !text) {
+        alert("請填齊日期、24小時制時間、人名同行程內容");
+        return;
+      }
+      let row = state.rows.find(r => r.date === date && r.time === time);
+      if (!row) {
+        row = { id: "r_" + Date.now(), date, time, cells: {} };
+        state.people.forEach(p => { row.cells[p] = []; });
+        state.rows.push(row);
+        state.rows.sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+      }
+      if (!row.cells[person]) row.cells[person] = [];
+      row.cells[person].push({ id: "i_" + Date.now(), text });
+      document.getElementById("newTitle").value = "";
+      saveLocal();
+      render();
+    });
+
+    document.getElementById("addPersonBtn").addEventListener("click", () => {
+      if (!isEditing) return;
+      const name = document.getElementById("newPersonName").value.trim();
+      if (!name || state.people.includes(name)) return;
+      state.people.push(name);
+      state.rows.forEach(r => { r.cells[name] = []; });
+      document.getElementById("newPersonName").value = "";
+      saveLocal();
+      render();
+    });
+
+    document.getElementById("resetBtn").addEventListener("click", () => {
+      if (!isEditing) return;
+      if (confirm("確定重設做預設行程？")) {
+        state = structuredClone(DEFAULT_DATA);
+        saveLocal();
+        render();
+      }
+    });
+
+    document.getElementById("exportBtn").addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "plan.json";
+      a.click();
+    });
+
+    document.getElementById("importBtn").addEventListener("click", () => document.getElementById("importFile").click());
+    document.getElementById("importFile").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        if (!Array.isArray(parsed.people) || !Array.isArray(parsed.rows)) throw new Error();
+        state = parsed;
+        saveLocal();
+        render();
+      } catch {
+        alert("JSON 格式唔啱");
+      }
+    });
+
+    loadInitialPlan();
+  </script>
+</body>
+</html>
